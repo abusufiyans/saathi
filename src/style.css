@@ -1,14 +1,32 @@
+/* Saathi styles: mobile first, high contrast, readable at arm's length.
+   System fonts only, so everything works offline. */
 :root {
   --teal: #0f766e;
-  --teal-dark: #115e59;
-  --saffron: #f59e0b;
+  --teal-dark: #0b4f4a;
+  --saffron: #b45309;
+  --amber: #b45309;
+  --amber-bg: #fff7e6;
+  --green: #15803d;
+  --green-bg: #ecfdf3;
+  --red: #b91c1c;
   --bg: #f0fdfa;
-  --ink: #134e4a;
-  --muted: #4b6f6b;
+  --card: #ffffff;
+  --ink: #0f2f2c;
+  --muted: #3f5f5b;
+  --line: #b7d9d4;
+  --touch: 56px;
 }
 
 * {
   box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  scroll-padding-bottom: 150px; /* keeps content clear of the fixed demo bar */
 }
 
 html,
@@ -21,53 +39,120 @@ body {
   background: var(--bg);
   color: var(--ink);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 4px solid var(--amber);
+  outline-offset: 2px;
 }
 
 .screen {
+  max-width: 480px;
   min-height: 100vh;
   min-height: 100dvh;
-  max-width: 480px;
   margin: 0 auto;
-  padding: 32px 20px 20px;
+  padding: 16px 16px 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  gap: 14px;
+}
+
+/* ---------- Header and language ---------- */
+
+.brand {
   text-align: center;
 }
 
-.brand-mark {
-  margin: 0;
-  color: var(--saffron);
-  font-size: 1.25rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-}
-
 h1 {
-  margin: 4px 0 8px;
-  font-size: 2.75rem;
-  line-height: 1.1;
+  margin: 0;
+  font-size: 2.2rem;
+  line-height: 1.2;
   color: var(--teal);
 }
 
-.tagline {
-  margin: 0;
-  font-size: 1.1rem;
+.brand-mark {
+  color: var(--saffron);
+  font-size: 1.5rem;
+}
+
+h2 {
+  margin: 0 0 6px;
+  font-size: 1rem;
   color: var(--muted);
 }
 
+.tagline {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+
+.lang-toggle {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.lang-toggle button {
+  min-height: var(--touch);
+  border: 2px solid var(--teal);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--teal-dark);
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.lang-toggle button[aria-pressed="true"] {
+  background: var(--teal);
+  color: #fff;
+}
+
+.banner,
+.offer {
+  margin: 0;
+  padding: 12px 14px;
+  border: 2px solid var(--amber);
+  border-radius: 12px;
+  background: var(--amber-bg);
+  font-weight: 600;
+}
+
+.offer p {
+  margin: 0 0 10px;
+}
+
+/* ---------- Microphone ---------- */
+
 .mic-area {
-  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 20px;
+  gap: 10px;
+  padding: 12px 0 0;
 }
 
 .mic-btn {
-  width: 168px;
-  height: 168px;
+  position: relative;
+  width: 148px;
+  height: 148px;
   border: 0;
   border-radius: 50%;
   background: var(--teal);
@@ -75,27 +160,46 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 10px 30px rgba(15, 118, 110, 0.35);
+  box-shadow: 0 8px 24px rgba(15, 118, 110, 0.35);
   transition: transform 0.15s ease, background 0.15s ease;
-}
-
-.mic-btn:hover {
-  background: var(--teal-dark);
 }
 
 .mic-btn:active {
   transform: scale(0.96);
 }
 
-.mic-btn:focus-visible {
-  outline: 4px solid var(--saffron);
-  outline-offset: 4px;
+.mic-btn.listening {
+  background: var(--red);
+}
+
+.mic-btn.listening::before,
+.mic-btn.listening::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 4px solid var(--red);
+  border-radius: 50%;
+  animation: pulse 1.6s ease-out infinite;
+  pointer-events: none;
+}
+
+.mic-btn.listening::after {
+  animation-delay: 0.8s;
+}
+
+@keyframes pulse {
+  from { transform: scale(1); opacity: 0.8; }
+  to { transform: scale(1.45); opacity: 0; }
+}
+
+.mic-btn.unsupported {
+  background: #64748b;
+  box-shadow: none;
 }
 
 .mic-icon {
-  width: 72px;
-  height: 72px;
+  width: 64px;
+  height: 64px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -105,12 +209,246 @@ h1 {
 
 .mic-hint {
   margin: 0;
-  font-size: 1.15rem;
-  font-weight: 600;
-  color: var(--teal);
+  font-weight: 700;
+  color: var(--teal-dark);
+}
+
+/* ---------- Status and cards ---------- */
+
+.status {
+  scroll-margin-top: 10px;
+  margin: 0;
+  min-height: 2.8em;
+  text-align: center;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.card {
+  padding: 12px 14px;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.transcript {
+  margin: 0;
+  min-height: 1.4em;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.transcript.empty,
+.muted {
+  color: var(--muted);
+}
+
+.readback {
+  border: 5px solid var(--amber);
+  background: var(--amber-bg);
+}
+
+.readback.confirmed {
+  border-color: var(--green);
+  background: var(--green-bg);
+}
+
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.confirmed .badge {
+  background: var(--green);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+}
+
+.fields dt {
+  color: var(--muted);
+}
+
+.fields dd {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.fields dd.missing {
+  color: var(--red);
+}
+
+/* ---------- Tap buttons ---------- */
+
+.choices,
+.choice-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.choices:empty {
+  display: none;
+}
+
+.choice {
+  min-height: var(--touch);
+  padding: 10px 14px;
+  border: 2px solid var(--teal);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--teal-dark);
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.choice.primary {
+  border-color: var(--green);
+  background: var(--green);
+  color: #fff;
+}
+
+.choice.danger {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.choice.number {
+  font-size: 1.6rem;
+}
+
+.choice-group.names {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.choice-group.grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.choice-group.slots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.choice.slot.active {
+  border-width: 4px;
+  border-color: var(--amber);
+  background: var(--amber-bg);
+}
+
+/* ---------- Saved visits ---------- */
+
+.saved ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.saved li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-left: 6px solid var(--green);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.saved small {
+  color: var(--muted);
+}
+
+.saved p {
+  margin: 0;
 }
 
 .foot {
+  margin-top: auto;
+  text-align: center;
   font-size: 0.85rem;
   color: var(--muted);
+}
+
+/* ---------- Demo mode bar ---------- */
+
+.demo {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -16px;
+  padding: 8px 16px calc(10px + env(safe-area-inset-bottom));
+  border-top: 2px dashed var(--teal);
+  background: var(--card);
+}
+
+.demo label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.demo-row {
+  display: flex;
+  gap: 8px;
+}
+
+.demo input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--touch);
+  padding: 8px 12px;
+  border: 2px solid var(--teal);
+  border-radius: 12px;
+}
+
+.demo button {
+  min-height: var(--touch);
+  min-width: 88px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--teal);
+  color: #fff;
+  font-weight: 700;
+}
+
+/* ---------- Reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .mic-btn,
+  .mic-btn:active {
+    transition: none;
+    transform: none;
+  }
+
+  /* No pulsing: a still ring shows that the mic is open. */
+  .mic-btn.listening::before {
+    animation: none;
+    inset: -10px;
+  }
+
+  .mic-btn.listening::after {
+    display: none;
+  }
 }

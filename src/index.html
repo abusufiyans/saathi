@@ -1,34 +1,84 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="mr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f766e">
   <title>Saathi</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="screen">
     <header class="brand">
-      <p class="brand-mark" aria-hidden="true">साथी</p>
-      <h1>Saathi</h1>
-      <p class="tagline">Speak your visit. We'll write it down.</p>
+      <h1>Saathi <span class="brand-mark" lang="mr">साथी</span></h1>
+      <p class="tagline" data-i18n="tagline"></p>
     </header>
 
+    <div id="lang-toggle" class="lang-toggle" role="group">
+      <button type="button" data-lang="mr" lang="mr">मराठी</button>
+      <button type="button" data-lang="hi" lang="hi">हिन्दी</button>
+      <button type="button" data-lang="en" lang="en">English</button>
+    </div>
+
+    <p id="banner" class="banner" data-i18n="banner" hidden></p>
+    <noscript><p class="banner">Saathi needs JavaScript.</p></noscript>
+
     <section class="mic-area">
-      <button id="mic-btn" class="mic-btn" type="button" aria-label="Tap to record a visit">
+      <button id="mic-btn" class="mic-btn" type="button">
         <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z"/>
           <path d="M19 11a7 7 0 0 1-14 0"/>
           <path d="M12 18v3"/>
         </svg>
       </button>
-      <p id="mic-hint" class="mic-hint">Tap to start</p>
+      <p id="mic-hint" class="mic-hint"></p>
     </section>
 
-    <footer class="foot">For ASHA workers, Maharashtra</footer>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <div id="offer" class="offer" hidden>
+      <p data-i18n="offerHindi"></p>
+      <button id="offer-btn" type="button" class="choice primary" data-i18n="offerHindiBtn"></button>
+    </div>
+
+    <section class="card" aria-labelledby="transcript-title">
+      <h2 id="transcript-title" data-i18n="transcriptTitle"></h2>
+      <p id="transcript" class="transcript"></p>
+    </section>
+
+    <section id="readback-card" class="card readback" aria-labelledby="readback-title" hidden>
+      <div class="card-head">
+        <h2 id="readback-title" data-i18n="readbackTitle"></h2>
+        <span id="badge" class="badge"></span>
+      </div>
+      <dl id="fields" class="fields"></dl>
+    </section>
+
+    <div id="choices" class="choices"></div>
+
+    <section class="saved" aria-labelledby="saved-title">
+      <h2 id="saved-title" data-i18n="savedTitle"></h2>
+      <p id="saved-empty" class="muted" data-i18n="savedEmpty"></p>
+      <ul id="saved-list"></ul>
+    </section>
+
+    <footer class="foot" data-i18n="footer"></footer>
+
+    <!-- Always on screen: the app is fully usable without a microphone. -->
+    <form id="demo-form" class="demo" autocomplete="off">
+      <label for="demo-input" data-i18n="demoLabel"></label>
+      <div class="demo-row">
+        <input id="demo-input" type="text" enterkeyhint="send">
+        <button type="submit" data-i18n="send"></button>
+      </div>
+    </form>
   </main>
 
+  <!-- Order matters: data, then parser and speech, then the app that uses them. -->
+  <script src="data.js"></script>
+  <script src="parser.js"></script>
+  <script src="speech.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
