@@ -36,6 +36,7 @@
     </section>
 
     <p id="status" class="status" role="status" aria-live="polite"></p>
+    <p id="note" class="note" role="status" hidden></p>
 
     <div id="offer" class="offer" hidden>
       <p data-i18n="offerHindi"></p>
@@ -65,14 +66,24 @@
 
     <footer class="foot" data-i18n="footer"></footer>
 
-    <!-- Always on screen: the app is fully usable without a microphone. -->
-    <form id="demo-form" class="demo" autocomplete="off">
-      <label for="demo-input" data-i18n="demoLabel"></label>
-      <div class="demo-row">
-        <input id="demo-input" type="text" enterkeyhint="send">
-        <button type="submit" data-i18n="send"></button>
-      </div>
-    </form>
+    <!-- Docked at the bottom, always on screen. -->
+    <div id="dock" class="dock">
+      <!-- Yes / No / Cancel appear here while a visit waits for confirmation. -->
+      <div id="confirm-bar" class="confirm-bar" hidden></div>
+
+      <!-- The app is fully usable without a microphone. -->
+      <form id="demo-form" class="demo" autocomplete="off">
+        <label for="demo-input" data-i18n="demoLabel"></label>
+        <div class="demo-row">
+          <input id="demo-input" type="text" enterkeyhint="send">
+          <button id="send-btn" type="submit" data-i18n="send"></button>
+        </div>
+        <div id="examples" class="examples">
+          <span data-i18n="tryExample"></span>
+          <div id="chips" class="chips"></div>
+        </div>
+      </form>
+    </div>
   </main>
 
   <!-- Order matters: data, then parser and speech, then the app that uses them. -->

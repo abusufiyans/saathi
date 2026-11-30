@@ -4,7 +4,9 @@
  * States: idle -> listening -> (askingDisambiguation | askingNewPerson | askingMissing)*
  *         -> confirming -> saved
  * "listening" is temporary: app.resumeState remembers which question is open.
- * Typed (demo) text and spoken text both enter through handleInput().
+ * Typed (demo) text and spoken text both enter through handleInput(). Spoken
+ * text is first screened so our own voice cannot answer us (P.isOwnVoice), and
+ * a spoken yes must also be short and clear (P.acceptVoiceYes).
  * Only save() writes a visit, and it is reached only by an explicit yes.
  */
 (function () {
@@ -17,10 +19,11 @@
   const VISITS_KEY = "saathi.visits";
   const PEOPLE_KEY = "saathi.beneficiaries"; // people added by the worker
   const MAX_FAILURES = 2;    // after this many misses we stop re-listening and show buttons
-  const REOPEN_MIC_MS = 400; // gap so the mic does not hear the end of our own "Correct?"
 
   const WAITING_STATES = ["askingMissing", "askingDisambiguation", "askingNewPerson", "confirming"];
-  const ASK_KEYS = { name: "askName", category: "askCategory", month: "askMonth", bp: "askBp" };
+  const ASK_KEYS = {
+    name: "askName", category: "askCategory", month: "askMonth", bp: "askBp", nextVisit: "askNextVisit"
+  };
   const NAME_CUE = /(^|\s)(name|naam|nav|नाम|नाव)(\s|$)/u;
 
   const app = {
@@ -39,6 +42,8 @@
     voiceTurn: false,    // last input was spoken, so reopen the mic after our question
     turn: 0,             // bumps on every new prompt or action; stale callbacks check it
     session: null,       // active listening session
+    micOpen: false,      // false while we wait for our own speech to die away
+    noteKey: null,       // small on-screen note that is never spoken
     recognitionOverride: null,
     offerHindi: false,
     transcript: "",
@@ -80,23 +85,29 @@
   function newRecord() {
     return {
       person: null, candidates: [], spokenName: null,
-      category: null, categorySpoken: false,
-      month: null, bp: null, medicines: [], nextVisit: null
+      category: null, spokenCategory: null,
+      month: null, bp: null, medicines: [], nextVisit: null,
+      nextVisitAsked: false
     };
   }
 
+  /* A spoken or tapped category only counts for a new person (or before we know
+     who this is). Returns false when an existing beneficiary's category stays. */
   function setCategory(category) {
-    app.record.category = category;
-    app.record.categorySpoken = true;
+    const record = app.record;
+    record.spokenCategory = category;
+    if (record.person && !record.person.isNew) return false;
+    record.category = category;
+    return true;
   }
 
-  /* A spoken category wins; otherwise it comes from the chosen beneficiary. */
+  /* An existing beneficiary's stored category always wins. */
   function setPerson(person) {
     const record = app.record;
     record.person = person;
     record.candidates = [];
     record.spokenName = null;
-    if (!record.categorySpoken) record.category = person.category || null;
+    record.category = person.isNew ? record.spokenCategory : person.category || record.spokenCategory;
   }
 
   function setUnknownName(spokenName, candidates) {
@@ -126,7 +137,7 @@
     const negated = P.extractNegatedMedicine(text);
     let changed = false;
 
-    if (found.category) { setCategory(found.category); changed = true; }
+    if (found.category && setCategory(found.category)) changed = true;
     ["month", "bp", "nextVisit"].forEach((key) => {
       if (found[key] !== null) { record[key] = found[key]; changed = true; }
     });
@@ -208,18 +219,26 @@
     }
   }
 
+  function closeMic() {
+    if (app.session) app.session.abort();
+    app.session = null;
+    app.micOpen = false;
+  }
+
   /* Show and speak a message. "build" is a function so a language switch can redraw it. */
   function say(build) {
+    closeMic();
     app.message = build;
+    app.noteKey = null;
     app.turn += 1;
     const turn = app.turn;
     render();
     revealPrompt();
+    /* This runs once our speech has ended. speech.js then keeps the mic shut a
+       little longer before it really opens. */
     Speech.speak(build(), speechLang(), () => {
-      window.setTimeout(() => {
-        const loop = app.voiceTurn && !app.showTaps && Speech.isSupported() && isWaiting();
-        if (turn === app.turn && loop) startListening();
-      }, REOPEN_MIC_MS);
+      const loop = app.voiceTurn && !app.showTaps && Speech.isSupported() && isWaiting();
+      if (turn === app.turn && loop) startListening();
     });
   }
 
@@ -231,7 +250,8 @@
 
   /* ===================== Conversation flow ===================== */
 
-  /* Decide the next step. Order: who, impossible values, missing values, confirm. */
+  /* Decide the next step. Order: who, impossible values, missing values,
+     next visit (asked once), confirm. */
   function advance(keepTaps = false) {
     const record = app.record;
     app.failures = 0;
@@ -264,11 +284,18 @@
 
     const missing = P.missingFields(record, true)[0];
     if (missing) return ask("askingMissing", missing);
+    if (record.nextVisit === null && !record.nextVisitAsked) {
+      record.nextVisitAsked = true;
+      return ask("askingMissing", "nextVisit");
+    }
     return ask("confirming");
   }
 
+  const askingNextVisit = () => current() === "askingMissing" && app.askingField === "nextVisit";
+
   /* A reply we could not use. After two in a row, switch to tap buttons. */
   function fail(reasonKey = "retry") {
+    if (askingNextVisit()) { advance(); return false; } // asked once only
     app.failures += 1;
     const giveUp = app.failures >= MAX_FAILURES;
     if (giveUp) { app.showTaps = true; app.voiceTurn = false; }
@@ -284,7 +311,7 @@
   function resetConversation() {
     Object.assign(app, {
       record: null, askingField: null, invalid: null, invalidCount: 0,
-      awaitingCorrection: false, otherReplies: 0, failures: 0, showTaps: false,
+      awaitingCorrection: false, otherReplies: 0, failures: 0, showTaps: false, noteKey: null,
       keypad: { sys: "", dia: "", part: "sys" }
     });
   }
@@ -316,10 +343,11 @@
     return true;
   }
 
-  function handleConfirm(text) {
+  function handleConfirm(text, source) {
     const reply = P.classifyReply(text);
     if (reply.type === "cancel") { discard(); return true; }
-    if (reply.type === "yes") { save(); return true; }
+    /* A spoken yes must also be short and clear; otherwise it is "something else". */
+    if (reply.type === "yes" && (source !== "voice" || P.acceptVoiceYes(text))) { save(); return true; }
 
     if (reply.type === "no") {
       if (reply.rest && applyCorrection(reply.rest)) { advance(); return true; }
@@ -344,10 +372,21 @@
     return false;
   }
 
+  /* "When is the next visit?" is asked once. Whatever the reply, we move on:
+     an empty next visit never blocks saving. */
+  function handleNextVisit(text) {
+    const reply = P.classifyReply(text);
+    const skipped = P.isSkip(text) || (reply.type === "no" && !reply.rest);
+    const understood = skipped || mergeText(reply.type === "no" ? reply.rest : text);
+    advance();
+    return understood;
+  }
+
   function handleMissing(text) {
     const field = app.askingField;
     const reply = P.classifyReply(text);
     if (reply.type === "cancel") { discard(); return true; }
+    if (field === "nextVisit") return handleNextVisit(text);
 
     /* "no" skips a rejected value only when the field is not required. */
     const required = P.missingFields(app.record, Boolean(app.record.person)).includes(field);
@@ -445,9 +484,10 @@
     const text = raw.trim();
     if (!text) return false;
     app.transcript = text;
+    app.noteKey = null;
     app.voiceTurn = source === "voice";
     switch (app.state) {
-      case "confirming": return handleConfirm(text);
+      case "confirming": return handleConfirm(text, source);
       case "askingMissing": return handleMissing(text);
       case "askingDisambiguation": return handleDisambiguation(text);
       case "askingNewPerson": return handleNewPerson(text);
@@ -496,8 +536,7 @@
     resetConversation();
     app.savedRecord = record;
     app.state = "saved";
-    const offline = navigator.onLine === false;
-    say(() => t(offline ? "savedOffline" : "saved"));
+    say(() => t("saved"));
   }
 
   function discard() {
@@ -510,12 +549,29 @@
 
   /* ===================== Listening ===================== */
 
+  /* What we are asking right now, for the own-voice check. */
+  const openQuestion = () => ({
+    field: current() === "askingMissing" ? app.askingField : null,
+    candidates: current() === "askingDisambiguation" ? app.record.candidates : null
+  });
+
+  /* The result was probably our own voice. Drop it without answering aloud
+     (speaking again would only make more echo). Two in a row stop the loop. */
+  function ignoreVoice() {
+    app.transcript = "";
+    app.failures += 1;
+    if (app.failures >= MAX_FAILURES) { app.showTaps = true; app.voiceTurn = false; }
+    app.noteKey = "echoIgnored";
+    render();
+    if (app.voiceTurn && !app.showTaps && isWaiting()) startListening();
+  }
+
   function startListening() {
     if (!Speech.isSupported() || app.state === "listening") return;
-    Speech.cancelSpeech();
     app.turn += 1;
     app.resumeState = app.state;
     app.state = "listening";
+    app.micOpen = false;
     app.transcript = "";
     if (!isWaiting()) app.message = () => t("listening"); // else keep the question on screen
 
@@ -523,21 +579,28 @@
     const endListening = () => {
       app.state = app.resumeState;
       app.session = null;
+      app.micOpen = false;
     };
     app.session = Speech.listen({
       lang,
+      onOpen: () => {
+        app.micOpen = true;
+        render();
+      },
       onInterim: (text) => {
         app.transcript = text;
         renderTranscript();
       },
       onResult: (text) => {
         endListening();
+        if (P.isOwnVoice(text, Speech.lastSpoken(), openQuestion())) { ignoreVoice(); return; }
         const useful = handleInput(text, "voice");
         offerFallback(Speech.reportOutcome(lang, useful));
       },
       onError: (code) => {
         endListening();
-        handleSpeechError(code, lang);
+        if (code === "echo") ignoreVoice();
+        else handleSpeechError(code, lang);
       }
     });
     render();
@@ -570,10 +633,10 @@
   /* Stop talking and listening before handling a new action. */
   function interrupt() {
     app.turn += 1;
+    app.noteKey = null;
     Speech.cancelSpeech();
     if (app.state !== "listening") return;
-    if (app.session) app.session.abort();
-    app.session = null;
+    closeMic();
     app.state = app.resumeState;
     app.message = isWaiting() ? question : () => t("statusIdle");
   }
@@ -651,12 +714,15 @@
   function choiceNodes() {
     const state = current();
     const cancel = () => button(t("btnCancel"), "danger", discard);
-    if (state === "confirming") {
-      return [group("answers", [
-        button(t("btnYes"), "primary", save),
-        button(t("btnNo"), "plain", () => handleConfirm("no")),
-        cancel()
-      ])];
+    if (state === "confirming") { // always shown, docked; Yes is the largest
+      const hint = document.createElement("p");
+      hint.className = "confirm-hint";
+      hint.textContent = t("confirmHint");
+      return [
+        hint,
+        button(t("btnYes"), "primary yes", save),
+        group("pair", [button(t("btnNo"), "plain", () => handleConfirm("no", "tap")), cancel()])
+      ];
     }
     if (state === "askingNewPerson") {
       return [group("answers", [
@@ -667,12 +733,12 @@
     }
     if (state === "askingDisambiguation") return [nameButtons(app.record.candidates), cancel()];
     if (state === "askingMissing") {
-      const makers = {
-        name: () => nameButtons(people()),
-        category: categoryButtons,
-        month: monthButtons,
-        bp: bpKeypad
-      };
+      if (app.askingField === "nextVisit") {
+        return [button(t("btnSkip"), "option", () => advance(true)), cancel()];
+      }
+      /* The spoken question does not list the types, so their buttons always show. */
+      if (app.askingField === "category") return [categoryButtons(), cancel()];
+      const makers = { name: () => nameButtons(people()), month: monthButtons, bp: bpKeypad };
       return app.showTaps ? [makers[app.askingField](), cancel()] : [cancel()];
     }
     return app.showTaps ? [nameButtons(people())] : [];
@@ -711,13 +777,15 @@
     const list = el("fields");
     list.replaceChildren();
     fieldRows(viewOf(record)).forEach(({ key, label, value }) => {
-      const wanted = required.includes(key) || (!saved && app.askingField === key);
+      /* At confirmation an empty next visit is shown, so she can see it is empty. */
+      const optionalBlank = key === "nextVisit" && !saved && current() === "confirming";
+      const wanted = required.includes(key) || (!saved && app.askingField === key) || optionalBlank;
       if (!value && !wanted) return;
       const term = document.createElement("dt");
       term.textContent = label;
       const detail = document.createElement("dd");
       detail.textContent = value || "—";
-      if (!value) detail.className = "missing";
+      if (!value) detail.className = key === "nextVisit" ? "blank" : "missing";
       list.append(term, detail);
     });
   }
@@ -743,8 +811,19 @@
     }));
   }
 
+  /* Confirm buttons live in the dock at the bottom so they are always on screen. */
   function renderChoices() {
-    el("choices").replaceChildren(...choiceNodes());
+    const confirming = current() === "confirming";
+    const nodes = choiceNodes();
+    el("choices").replaceChildren(...(confirming ? [] : nodes));
+    el("confirm-bar").replaceChildren(...(confirming ? nodes : []));
+    el("confirm-bar").hidden = !confirming;
+  }
+
+  function renderNote() {
+    const key = app.noteKey || (askingNextVisit() ? "nextVisitHint" : null);
+    el("note").hidden = !key;
+    el("note").textContent = key ? t(key) : "";
   }
 
   /* On small screens: put the question at the top so it can be read in full.
@@ -769,18 +848,23 @@
     el("banner").hidden = Speech.isSupported();
 
     const mic = el("mic-btn");
-    mic.classList.toggle("listening", listening);
+    const live = listening && app.micOpen; // pulse only when the mic is really open
+    mic.classList.toggle("listening", live);
     mic.classList.toggle("unsupported", !Speech.isSupported());
     mic.setAttribute("aria-label", t("micLabel"));
     mic.setAttribute("aria-pressed", String(listening));
-    el("mic-hint").textContent = t(listening ? "micStop" : "micStart");
+    el("mic-hint").textContent = t(!listening ? "micStart" : live ? "micStop" : "micWait");
 
     el("status").textContent = app.message();
     el("offer").hidden = !app.offerHindi;
+    el("examples").hidden = isWaiting(); // examples start a visit; hide them mid-visit
+    renderNote();
     renderTranscript();
     renderReadback();
     renderChoices();
     renderSaved();
+    /* Keep scrolled-to content clear of the dock, whose height changes. */
+    document.documentElement.style.scrollPaddingBottom = `${el("dock").offsetHeight + 8}px`;
   }
 
   /* ===================== Wiring ===================== */
@@ -807,6 +891,7 @@
       return;
     }
     app.voiceTurn = true;
+    app.noteKey = null;
     startListening();
   });
 
@@ -822,6 +907,24 @@
 
   document.querySelectorAll("[data-lang]").forEach((node) => {
     node.addEventListener("click", () => setLanguage(node.dataset.lang));
+  });
+
+  /* Example chips fill the box and move focus to Send. They never send. */
+  Data.EXAMPLES.forEach(({ lang, label, text }) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    chip.lang = lang;
+    chip.dataset.example = lang;
+    chip.textContent = label;
+    chip.addEventListener("click", () => {
+      interrupt();
+      app.voiceTurn = false;
+      render();
+      el("demo-input").value = text;
+      el("send-btn").focus();
+    });
+    el("chips").append(chip);
   });
 
   el("offer-btn").addEventListener("click", () => {

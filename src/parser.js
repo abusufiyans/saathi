@@ -48,6 +48,10 @@
     durationBefore: toSet(Data.DATE_CUES.durationBefore),
     durationAfter: toSet(Data.DATE_CUES.durationAfter),
     tomorrow: toSet(Data.TOMORROW_WORDS),
+    past: toSet(Data.PAST_WORDS),
+    nextWord: toSet(Data.NEXT_WORDS),
+    nextWeekUnit: toSet(Data.NEXT_WEEK_UNITS),
+    skip: toSet(Data.SKIP_WORDS),
     yes: toSet(Data.YES_WORDS),
     no: toSet(Data.NO_WORDS),
     cancel: toSet(Data.CANCEL_WORDS),
@@ -64,6 +68,8 @@
   }
   const CARDINALS = buildNumberMap(Data.NUMBER_WORDS);
   const ORDINALS = buildNumberMap(Data.ORDINAL_WORDS);
+  /* weekday word -> JavaScript day number */
+  const WEEKDAY_NUMBERS = buildNumberMap(Data.WEEKDAY_WORDS);
 
   /* "7", "7th", "seven", "सात", "seventh" -> 7. Anything else -> null. */
   function numberValue(token) {
@@ -97,23 +103,34 @@
   /* ===================== Blood pressure ===================== */
 
   const BP_SEPARATOR = `(?:\\s*[/\\\\]\\s*|\\s*(?:${Data.BP_SEPARATORS.map(normalize).join("|")})\\s*)`;
+  const BP_WEAK_SEPARATOR = `\\s+(?:${Data.BP_WEAK_SEPARATORS.map(normalize).join("|")})\\s+`;
   const BP_KEYWORD = `(?<![\\p{L}\\p{M}])(?:${Data.BP_KEYWORDS.map((k) => escapeRegex(normalize(k))).join("|")})` +
     `\\s*(?:is|hai|aahe|ahe|है|आहे|:|-)?\\s*`;
 
   const BP_PATTERNS = [
     /* After the word "BP", short values are kept too, so validate() can reject them. */
-    new RegExp(`${BP_KEYWORD}(\\d{1,3})${BP_SEPARATOR}(\\d{1,3})(?!\\d)`, "u"),
+    new RegExp(`${BP_KEYWORD}(\\d{1,3})(?:${BP_SEPARATOR}|${BP_WEAK_SEPARATOR})(\\d{1,3})(?!\\d)`, "u"),
     /* "BP 120 80" or "BP 120, 80" */
     new RegExp(`${BP_KEYWORD}(\\d{2,3})(?:\\s*[,-]\\s*|\\s+)(\\d{2,3})(?!\\d)`, "u"),
     /* "120/80", "120 over 80" without the word BP. The guards skip dates like 12/11/2026. */
     new RegExp(`(?<![\\d/])(\\d{2,3})${BP_SEPARATOR}(\\d{2,3})(?![\\d/])`, "u")
   ];
 
+  const BARE_WEAK_PAIR = new RegExp(`(?<![\\d/])(\\d{2,3})${BP_WEAK_SEPARATOR}(\\d{2,3})(?![\\d/])`, "gu");
+
+  const readingOf = (found) => ({ sys: Number(found[1]), dia: Number(found[2]) });
+
   function extractBP(text) {
     const clean = normalize(text);
     for (const pattern of BP_PATTERNS) {
       const found = clean.match(pattern);
-      if (found) return { sys: Number(found[1]), dia: Number(found[2]) };
+      if (found) return readingOf(found);
+    }
+    /* "130 se 85" without "BP": must be believable and not "90 se 60 din". */
+    for (const found of clean.matchAll(BARE_WEAK_PAIR)) {
+      const next = tokenize(clean.slice(found.index + found[0].length))[0];
+      const isTime = UNIT_SETS.some((set) => set.has(next));
+      if (!isTime && validate({ bp: readingOf(found) }).length === 0) return readingOf(found);
     }
     return null;
   }
@@ -237,16 +254,19 @@
     return bare;
   }
 
-  /* Returns "YYYY-MM-DD" or null. A weekday means its next occurrence after today. */
+  /* Returns "YYYY-MM-DD" or null. A weekday means its next occurrence after today.
+     Order: a day count, tomorrow, a weekday, then plain "next week" (7 days). */
   function extractNextVisit(text, today) {
     const tokens = tokenize(text);
     const days = daysFromUnits(tokens);
     if (days !== null) return addDays(today, days);
     if (tokens.some((t) => SETS.tomorrow.has(t))) return addDays(today, 1);
 
-    const weekday = Data.WEEKDAYS.findIndex((name) => tokens.includes(name));
-    if (weekday === -1) return null;
-    return addDays(today, ((weekday - weekdayOf(today) + 7) % 7) || 7);
+    const named = tokens.find((t, i) => WEEKDAY_NUMBERS.has(t) && !SETS.past.has(tokens[i - 1]));
+    if (named) return addDays(today, ((WEEKDAY_NUMBERS.get(named) - weekdayOf(today) + 7) % 7) || 7);
+
+    const nextWeek = tokens.some((t, i) => SETS.nextWeekUnit.has(t) && SETS.nextWord.has(tokens[i - 1]));
+    return nextWeek ? addDays(today, 7) : null;
   }
 
   /* ===================== Names ===================== */
@@ -260,14 +280,16 @@
                                  // own, or "bina" (without) would match "Meena"
   const MARGIN = 0.1;            // top two closer than this -> "ambiguous", we must ask
 
-  const BP_WORDS = toSet(["bp", "blood", "pressure", "बीपी", "बिपी", "रक्तदाब", "बी", "पी", ...Data.BP_SEPARATORS]);
-  const UNIT_SETS = [SETS.month, SETS.dayPlain, SETS.dayLater, SETS.weekPlain, SETS.weekLater];
-  const OTHER_RESERVED = [SETS.yes, SETS.no, SETS.cancel, SETS.replyFiller, SETS.stop, SETS.tomorrow, BP_WORDS];
+  const BP_WORDS = toSet(["bp", "blood", "pressure", "बीपी", "बिपी", "रक्तदाब", "बी", "पी",
+    ...Data.BP_SEPARATORS, ...Data.BP_WEAK_SEPARATORS]);
+  const UNIT_SETS = [SETS.month, SETS.dayPlain, SETS.dayLater, SETS.weekPlain, SETS.weekLater, SETS.nextWeekUnit];
+  const OTHER_RESERVED = [SETS.yes, SETS.no, SETS.cancel, SETS.replyFiller, SETS.stop, SETS.tomorrow,
+    SETS.nextWord, SETS.past, SETS.skip, BP_WORDS];
 
   /* Could this word be part of a name? Numbers, keywords and everyday words cannot. */
   function isNameToken(token) {
     if (token.length < 2 || /\d/.test(token) || numberValue(token) !== null) return false;
-    if (Data.WEEKDAYS.includes(token)) return false;
+    if (WEEKDAY_NUMBERS.has(token)) return false;
     if (UNIT_SETS.some((set) => set.has(token)) || OTHER_RESERVED.some((set) => set.has(token))) return false;
     return extractCategory(token) === null && findMedicines(token).length === 0;
   }
@@ -447,6 +469,83 @@
     return reply("other");
   }
 
+  /* "skip" as an answer to "When is the next visit?" */
+  function isSkip(text) {
+    const tokens = tokenize(text);
+    return tokens.some((t) => SETS.skip.has(t)) &&
+      tokens.every((t) => SETS.skip.has(t) || SETS.replyFiller.has(t));
+  }
+
+  /* ===================== Echo safeguard ===================== */
+
+  /* The read-back ends in "Correct?" / "सही है?" / "बरोबर आहे का?", all yes words.
+     These functions stop the app's own voice from counting as an answer. */
+  const ECHO_OVERLAP = 0.5;      // more than this share of heard words also spoken -> echo
+  const ECHO_GUARD_MS = 1200;    // anything arriving sooner after our speech is discarded
+  const VOICE_YES_MAX_WORDS = 3;
+
+  /* msSinceSpeech is null when the app has not spoken aloud. */
+  const isTooSoon = (msSinceSpeech) => msSinceSpeech !== null && msSinceSpeech < ECHO_GUARD_MS;
+
+  /* True if MORE than half of the heard words are in what the app last said. */
+  function isEchoOf(heard, lastSpoken) {
+    const words = tokenize(heard);
+    const spoken = new Set(tokenize(lastSpoken));
+    if (!words.length || !spoken.size) return false;
+    return words.filter((word) => spoken.has(word)).length / words.length > ECHO_OVERLAP;
+  }
+
+  /* A spoken yes: 1 to 3 words, at least one yes word, everything else filler.
+     "haan 10 days" and any long sentence containing "ho" are refused. */
+  function acceptVoiceYes(text) {
+    const words = tokenize(text);
+    if (words.length < 1 || words.length > VOICE_YES_MAX_WORDS) return false;
+    if (!words.some((w) => SETS.yes.has(w))) return false;
+    return words.every((w) => SETS.yes.has(w) || (SETS.replyFiller.has(w) && !SETS.cancel.has(w)));
+  }
+
+  /* Does the reply give the open question a value the app did not itself say? */
+  function answersWithNewValue(heard, lastSpoken, open) {
+    const said = new Set(tokenize(lastSpoken).map(numberValue));
+    if (open.field === "month") {
+      const month = extractMonth(heard) ?? parseBareNumber(heard);
+      return month !== null && !said.has(month);
+    }
+    if (open.field === "bp") {
+      const bp = extractBP(heard) || parseNumberPair(heard);
+      return Boolean(bp) && !(said.has(bp.sys) && said.has(bp.dia));
+    }
+    if (open.field === "nextVisit") {
+      const anyDay = "2000-01-01"; // only whether a date is present matters here
+      return extractNextVisit(heard, anyDay) !== null && extractNextVisit(lastSpoken, anyDay) === null;
+    }
+    if (open.candidates) { // "A or B?": the answer has to repeat one of our words
+      return tokenize(heard).length <= VOICE_YES_MAX_WORDS && pickCandidate(heard, open.candidates) !== null;
+    }
+    return false;
+  }
+
+  /*
+   * Should a voice result be thrown away as our own voice?
+   * open = {field, candidates} describes the question being asked.
+   *  - "no" and "cancel" always pass: neither can save anything.
+   *  - Anything holding a yes word gets NO exception. It is also refused when
+   *    every yes word in it is one we said ("सही हैं" after "सही है?").
+   *  - Other replies over the 50% overlap are refused, unless they carry a new
+   *    month, BP or date, or pick one of the names in "A or B?".
+   */
+  function isOwnVoice(heard, lastSpoken, open = {}) {
+    const { type } = classifyReply(heard);
+    if (type === "no" || type === "cancel") return false;
+    const spoken = new Set(tokenize(lastSpoken));
+    Data.SAME_YES_WORD.map((pair) => pair.map(normalize)).forEach((pair) => {
+      if (pair.some((w) => spoken.has(w))) pair.forEach((w) => spoken.add(w));
+    });
+    const yesWords = tokenize(heard).filter((w) => SETS.yes.has(w));
+    if (yesWords.length) return yesWords.every((w) => spoken.has(w)) || isEchoOf(heard, lastSpoken);
+    return isEchoOf(heard, lastSpoken) && !answersWithNewValue(heard, lastSpoken, open);
+  }
+
   /* ===================== Whole visit ===================== */
 
   /* All fields except the name. */
@@ -489,7 +588,8 @@
     const nameMatch = matchBeneficiary(text, list);
     const fields = extractFields(text, today);
     const matched = nameMatch.status === "match" ? nameMatch.candidates[0] : null;
-    if (!fields.category && matched) fields.category = matched.category;
+    /* Her stored category always wins. Spoken words only describe a NEW person. */
+    if (matched && matched.category) fields.category = matched.category;
     return {
       nameMatch,
       spokenName: nameMatch.status === "none" ? extractSpokenName(text) : null,
@@ -514,12 +614,13 @@
     return entry ? entry.labels[lang] : canonical;
   }
 
-  /* visit: {name, month, bp, medicines, nextVisit}. Empty fields are left out. */
+  /* visit: {name, category, month, bp, medicines, nextVisit}. Empty fields are left out. */
   function buildReadback(visit, lang) {
     const strings = Data.I18N[lang];
     const t = strings.readback;
     const parts = [];
     if (visit.name) parts.push(fill(t.name, visit));
+    if (visit.category) parts.push(t.category[visit.category]);
     if (visit.month != null) parts.push(fill(visit.month === 1 ? t.monthOne : t.month, visit));
     if (visit.bp) parts.push(fill(t.bp, visit.bp));
     if (visit.medicines && visit.medicines.length) {
@@ -536,7 +637,8 @@
   const SaathiParser = {
     normalize, tokenize, extractBP, extractMonth, extractMedicine, extractNegatedMedicine,
     extractCategory, extractNextVisit, similarity, matchBeneficiary, pickCandidate, extractSpokenName,
-    parseBareNumber, parseNumberPair, classifyReply, extractFields, validate, missingFields, parseVisit,
+    parseBareNumber, parseNumberPair, classifyReply, isSkip, isTooSoon, isEchoOf, acceptVoiceYes,
+    isOwnVoice, extractFields, validate, missingFields, parseVisit,
     fill, formatDate, medicineLabel, buildReadback, spellDigits
   };
 

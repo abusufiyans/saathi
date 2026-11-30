@@ -26,7 +26,7 @@
 }
 
 html {
-  scroll-padding-bottom: 150px; /* keeps content clear of the fixed demo bar */
+  scroll-padding-bottom: 210px; /* keeps content clear of the dock; app.js refines it */
 }
 
 html,
@@ -215,6 +215,13 @@ h2 {
 
 /* ---------- Status and cards ---------- */
 
+.note {
+  margin: -6px 0 0;
+  text-align: center;
+  font-weight: 700;
+  color: var(--amber);
+}
+
 .status {
   scroll-margin-top: 10px;
   margin: 0;
@@ -294,6 +301,10 @@ h2 {
 
 .fields dd.missing {
   color: var(--red);
+}
+
+.fields dd.blank {
+  color: var(--muted);
 }
 
 /* ---------- Tap buttons ---------- */
@@ -390,15 +401,46 @@ h2 {
   color: var(--muted);
 }
 
-/* ---------- Demo mode bar ---------- */
+/* ---------- Bottom dock: confirm buttons and demo mode ---------- */
 
-.demo {
+.dock {
   position: sticky;
   bottom: 0;
+  z-index: 1;
   margin: 0 -16px;
-  padding: 8px 16px calc(10px + env(safe-area-inset-bottom));
   border-top: 2px dashed var(--teal);
   background: var(--card);
+}
+
+.confirm-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px 10px;
+  border-bottom: 2px solid var(--line);
+}
+
+.confirm-hint {
+  margin: 0;
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* Yes is the biggest button on the screen apart from the mic. */
+.choice.yes {
+  min-height: 84px;
+  font-size: 1.75rem;
+}
+
+.choice-group.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.demo {
+  padding: 8px 16px calc(10px + env(safe-area-inset-bottom));
 }
 
 .demo label {
@@ -423,7 +465,7 @@ h2 {
   border-radius: 12px;
 }
 
-.demo button {
+.demo-row button {
   min-height: var(--touch);
   min-width: 88px;
   border: 0;
@@ -431,6 +473,46 @@ h2 {
   background: var(--teal);
   color: #fff;
   font-weight: 700;
+}
+
+.examples {
+  margin-top: 8px;
+}
+
+.examples span {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.chips {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.chip {
+  min-height: var(--touch);
+  border: 2px solid var(--teal);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--teal-dark);
+  font-weight: 700;
+}
+
+/* Short phones: slim the dock so the visit stays readable above it. */
+@media (max-height: 700px) {
+  .choice.yes {
+    min-height: 72px;
+  }
+
+  .confirm-hint,
+  .demo label,
+  .examples span {
+    font-size: 0.75rem;
+  }
 }
 
 /* ---------- Reduced motion ---------- */

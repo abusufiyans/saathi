@@ -99,17 +99,41 @@
 
   const TOMORROW_WORDS = words("tomorrow kal udya उद्या कल");
 
-  /* index = JavaScript day number (0 = Sunday) */
-  const WEEKDAYS = words("sunday monday tuesday wednesday thursday friday saturday");
+  /* index = JavaScript day number (0 = Sunday). English, Hindi, then Marathi forms
+     (सोमवारी = "on Monday"), plus the usual Latin spellings. */
+  const WEEKDAY_WORDS = [
+    words("sunday ravivar raviwar ravivari raviwari रविवार रविवारी रविवारला इतवार"),
+    words("monday somvar somwar somvari somwari सोमवार सोमवारी सोमवारला"),
+    words("tuesday mangalvar mangalwar mangalvari mangalwari मंगलवार मंगळवार मंगळवारी मंगळवारला"),
+    words("wednesday budhvar budhwar budhvari budhwari बुधवार बुधवारी बुधवारला"),
+    words("thursday guruvar guruwar guruvari guruwari गुरुवार गुरूवार गुरुवारी गुरूवारी गुरुवारला"),
+    words("friday shukravar shukrawar shukravari shukrawari शुक्रवार शुक्रवारी शुक्रवारला"),
+    words("saturday shanivar shaniwar shanivari shaniwari शनिवार शनीवार शनिवारी शनिवारला")
+  ];
+  /* "last Monday" is history, not the next visit. */
+  const PAST_WORDS = words("last past pichle पिछले गेल्या मागच्या");
+
+  /* "next week", "अगले हफ्ते", "पुढच्या आठवड्यात": one of NEXT_WORDS, then a week word. */
+  const NEXT_WORDS = words("next agle agla अगले अगला पुढच्या पुढील pudhchya pudhil");
+  const NEXT_WEEK_UNITS = words("week hafte hafta hapte हफ्ते हफ्ता सप्ताह आठवड्यात आठवड्याला athavdyat aathavdyat athvadyat");
+
+  /* Answers to "When is the next visit?" that leave it empty. */
+  const SKIP_WORDS = words("skip स्किप chhod chhodo chodo छोड़ छोड़ो छोड़ें छोड़िए वगळा सोडा");
 
   /* ---------- Blood pressure ---------- */
 
   const BP_KEYWORDS = ["blood pressure", "b.p.", "b p", "bp", "बी.पी.", "बी पी", "बीपी", "बिपी", "रक्तदाब"];
   const BP_SEPARATORS = words("by over bata batta upon baay bay बाय बटा बट्टा ओवर ओव्हर");
+  /* These also mean "to", "on" or "and". Without the word BP they only count
+     when the two numbers make a believable reading ("10 se 15 din" does not). */
+  const BP_WEAK_SEPARATORS = words("se से वर aani आणि");
 
   /* ---------- Replies ---------- */
 
   const YES_WORDS = words("yes yeah ok okay correct haan han ha ho hoy barobar sahi हो होय हां हाँ बरोबर सही");
+  /* Yes words from our closing questions, in both scripts. If we said one
+     spelling, hearing the other is still our own voice. */
+  const SAME_YES_WORD = [["सही", "sahi"], ["बरोबर", "barobar"]];
   const NO_WORDS = words("no not nahi nahin nako wrong galat नाही नाहीत नहीं नही नको गलत");
   const CANCEL_WORDS = words("cancel raddh radd band रद्द बंद");
 
@@ -174,8 +198,31 @@
   /* Marathi attaches case endings to nouns (बाळ -> बाळाला). Allowed endings: */
   const DEVANAGARI_SUFFIXES = words("ाच्या ाचा ाची ाचे ाचं ाला ाने च्या चा ची चे चं ला ने ीची ीचा ीचे ीच्या ीला त");
 
+  /* ---------- Example sentences for the demo box ---------- */
+
+  const EXAMPLES = [
+    {
+      lang: "en",
+      label: "English",
+      text: "Sunita Pawar, seven months pregnant, BP 120 by 80, iron tablets given, next checkup in two weeks"
+    },
+    {
+      lang: "hi",
+      label: "हिन्दी",
+      text: "कविता जाधव, पांच महीने की गर्भवती, बीपी 110 से 70, आयरन और कैल्शियम दिया, अगली विज़िट सोमवार को"
+    },
+    {
+      lang: "mr",
+      label: "मराठी",
+      text: "पूजा शिंदे, सातवा महिना, बीपी १२० वर ८०, लोहाच्या गोळ्या दिल्या, पुढच्या आठवड्यात भेट"
+    }
+  ];
+
   /* ---------- UI text and spoken templates ---------- */
 
+  /* Echo rule: apart from readback.question, no SPOKEN text may contain a yes word,
+     and a question should not contain its own likely answer (tests check the first).
+     confirmHint, nextVisitHint and echoIgnored are shown on screen, never spoken. */
   const I18N = {
     mr: {
       tagline: "भेट बोलून सांगा, साथी लिहून ठेवेल.",
@@ -200,18 +247,24 @@
       listening: "ऐकत आहे. बोला.",
       retry: "नीट समजलं नाही. पुन्हा सांगा.",
       askName: "कोणाची भेट? नाव सांगा.",
-      askCategory: "प्रकार सांगा: गरोदर, नवजात बाळ, की लसीकरण?",
+      askCategory: "भेटीचा प्रकार सांगा.",
       askMonth: "गरोदरपणाचा कितवा महिना?",
-      askBp: "बीपी किती आहे? जसे, 120 बाय 80.",
+      askBp: "बीपी किती आहे?",
+      askNextVisit: "पुढची भेट कधी?",
+      nextVisitHint: "दिवस सांगा, किंवा “स्किप” म्हणा.",
+      confirmHint: "जतन करण्यासाठी “हो” म्हणा, किंवा हिरवे बटण दाबा.",
+      echoIgnored: "तो माझाच आवाज वाटला, म्हणून घेतला नाही. पुन्हा बोला किंवा बटण दाबा.",
+      micWait: "एक क्षण थांबा…",
+      btnSkip: "सोडा",
+      tryExample: "उदाहरण · Try an example",
       or: "की",
       disambiguate: "{options}?",
-      newPerson: "{name} ही नवीन व्यक्ती आहे का? जोडण्यासाठी हो म्हणा.",
-      invalidMonth: "महिना {value} गरोदरपणासाठी चुकीचा आहे. 1 ते 9 मधला महिना पुन्हा सांगा.",
-      invalidBp: "बीपी {sys} बाय {dia} बरोबर नाही. बीपी पुन्हा सांगा.",
-      askChange: "काय बदलायचं ते सांगा. जसे, बीपी 130 बाय 90. किंवा रद्द म्हणा.",
-      offerCancel: "समजलं नाही. जतन करण्यासाठी हो म्हणा, किंवा रद्द म्हणा.",
-      saved: "जतन केले.",
-      savedOffline: "फोनवर जतन केले, नंतर सिंक होईल.",
+      newPerson: "{name}, नवीन नाव. जोडू का?",
+      invalidMonth: "महिना {value} गरोदरपणासाठी चुकीचा आहे. महिना पुन्हा सांगा.",
+      invalidBp: "बीपी {sys} बाय {dia} चुकीचा वाटतो. बीपी पुन्हा सांगा.",
+      askChange: "काय बदलायचं ते सांगा.",
+      offerCancel: "समजलं नाही. रद्द म्हटल्यास ही भेट काढून टाकली जाईल.",
+      saved: "या फोनवर जतन केले.",
       cancelled: "रद्द केले. काहीही जतन केले नाही.",
       saveFailed: "जतन करता आले नाही. पुन्हा प्रयत्न करा.",
       nothingToConfirm: "आधी भेट सांगा.",
@@ -243,6 +296,7 @@
         bp: "बीपी {sys} बाय {dia}",
         medicine: "{medicine} दिली",
         nextVisit: "पुढची भेट {date}",
+        category: { pregnant: "गरोदरपणाची भेट", newborn: "नवजात बाळाची भेट", vaccination: "लसीकरण भेट" },
         question: "बरोबर आहे का?"
       }
     },
@@ -270,20 +324,26 @@
       listening: "सुन रहे हैं। बोलिए।",
       retry: "ठीक से समझ नहीं आया। फिर से बोलिए।",
       askName: "किसकी विज़िट? नाम बताइए।",
-      askCategory: "प्रकार बताइए: गर्भवती, नवजात बच्चा, या टीकाकरण?",
-      askMonth: "गर्भ का कौन सा महीना है?",
-      askBp: "बीपी कितना है? जैसे, 120 बटा 80.",
+      askCategory: "विज़िट का प्रकार बताइए।",
+      askMonth: "गर्भ का कौन सा महीना?",
+      askBp: "बीपी कितना है?",
+      askNextVisit: "अगली विज़िट कब?",
+      nextVisitHint: "दिन बताइए, या “स्किप” कहें।",
+      confirmHint: "सेव करने के लिए “हाँ” कहें, या हरा बटन दबाएँ।",
+      echoIgnored: "वह मेरी अपनी आवाज़ जैसा था, इसलिए नहीं लिया। फिर बोलिए या बटन दबाएँ।",
+      micWait: "एक पल रुकिए…",
+      btnSkip: "छोड़ें",
+      tryExample: "उदाहरण · Try an example",
       or: "या",
       disambiguate: "{options}?",
-      newPerson: "क्या {name} नया नाम है? जोड़ने के लिए हाँ कहें।",
-      invalidMonth: "महीना {value} गर्भावस्था के लिए सही नहीं है। 1 से 9 के बीच का महीना फिर से बताइए।",
-      invalidBp: "बीपी {sys} बटा {dia} सही नहीं है। बीपी फिर से बताइए।",
-      askChange: "क्या बदलना है, बताइए। जैसे, बीपी 130 बटा 90. या रद्द कहें।",
-      offerCancel: "समझ नहीं आया। सेव करने के लिए हाँ कहें, या रद्द कहें।",
-      saved: "सेव हो गया।",
-      savedOffline: "फ़ोन पर सेव हो गया, बाद में सिंक होगा।",
+      newPerson: "{name}, नया नाम। क्या जोड़ दूँ?",
+      invalidMonth: "महीना {value} गर्भावस्था के लिए गलत है। महीना फिर से बताइए।",
+      invalidBp: "बीपी {sys} बटा {dia} गलत लगता है। बीपी फिर से बताइए।",
+      askChange: "क्या बदलना है, बताइए।",
+      offerCancel: "समझ नहीं आया। रद्द कहने पर यह विज़िट हट जाएगी।",
+      saved: "इस फ़ोन पर सेव कर लिया।",
       cancelled: "रद्द किया। कुछ भी सेव नहीं हुआ।",
-      saveFailed: "सेव नहीं हो पाया। फिर कोशिश करें।",
+      saveFailed: "सेव नहीं कर पाए। फिर कोशिश करें।",
       nothingToConfirm: "पहले विज़िट बताइए।",
       tapBelow: "नीचे का बटन दबाएँ।",
       errNoSpeech: "आवाज़ सुनाई नहीं दी।",
@@ -313,6 +373,7 @@
         bp: "बीपी {sys} बटा {dia}",
         medicine: "{medicine} दी गई",
         nextVisit: "अगली विज़िट {date}",
+        category: { pregnant: "गर्भावस्था विज़िट", newborn: "नवजात विज़िट", vaccination: "टीकाकरण विज़िट" },
         question: "सही है?"
       }
     },
@@ -340,18 +401,24 @@
       listening: "Listening. Please speak.",
       retry: "Sorry, I didn't get that. Please say it again.",
       askName: "Whose visit is this? Say the name.",
-      askCategory: "Which type: pregnant, newborn, or vaccination?",
+      askCategory: "Tell me the visit type.",
       askMonth: "Which month of pregnancy?",
-      askBp: "What is the BP? For example, 120 over 80.",
+      askBp: "What is the BP?",
+      askNextVisit: "When is the next visit?",
+      nextVisitHint: "Say a day, or say “skip”.",
+      confirmHint: "To save, say “yes” or tap the green button.",
+      echoIgnored: "I ignored that because it sounded like my own voice. Answer again or tap a button.",
+      micWait: "One moment…",
+      btnSkip: "Skip",
+      tryExample: "Try an example",
       or: "or",
       disambiguate: "{options}?",
-      newPerson: "New person, {name}? Say yes to add.",
-      invalidMonth: "Month {value} is not valid for pregnancy. Say the month again, 1 to 9.",
+      newPerson: "New person, {name}. Should I add this name?",
+      invalidMonth: "Month {value} is not valid for pregnancy. Please say the month again.",
       invalidBp: "BP {sys} over {dia} is not valid. Please say the BP again.",
-      askChange: "What should I change? For example, BP 130 over 90. Or say cancel.",
-      offerCancel: "I didn't understand. Say yes to save, or say cancel.",
-      saved: "Saved.",
-      savedOffline: "Saved on phone, will sync later.",
+      askChange: "What should I change?",
+      offerCancel: "I didn't understand. Saying cancel will discard this visit.",
+      saved: "Saved on this phone.",
       cancelled: "Cancelled. Nothing was saved.",
       saveFailed: "Could not save. Please try again.",
       nothingToConfirm: "Please say a visit first.",
@@ -383,6 +450,7 @@
         bp: "BP {sys} over {dia}",
         medicine: "{medicine} given",
         nextVisit: "next visit {date}",
+        category: { pregnant: "pregnancy visit", newborn: "newborn visit", vaccination: "vaccination visit" },
         question: "Correct?"
       }
     }
@@ -390,9 +458,10 @@
 
   const SaathiData = {
     BENEFICIARIES, LANGS, DEFAULT_LANG, NUMBER_WORDS, ORDINAL_WORDS, DEVANAGARI_DIGITS,
-    MONTH_WORDS, DAY_WORDS, WEEK_WORDS, DATE_CUES, TOMORROW_WORDS, WEEKDAYS,
-    BP_KEYWORDS, BP_SEPARATORS, YES_WORDS, NO_WORDS, CANCEL_WORDS, REPLY_FILLERS, STOP_WORDS,
-    CATEGORY_KEYWORDS, MEDICINES, DEVANAGARI_SUFFIXES, I18N
+    MONTH_WORDS, DAY_WORDS, WEEK_WORDS, DATE_CUES, TOMORROW_WORDS, WEEKDAY_WORDS, PAST_WORDS,
+    NEXT_WORDS, NEXT_WEEK_UNITS, SKIP_WORDS, BP_KEYWORDS, BP_SEPARATORS, BP_WEAK_SEPARATORS,
+    YES_WORDS, SAME_YES_WORD, NO_WORDS, CANCEL_WORDS, REPLY_FILLERS, STOP_WORDS,
+    CATEGORY_KEYWORDS, MEDICINES, DEVANAGARI_SUFFIXES, EXAMPLES, I18N
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = SaathiData;

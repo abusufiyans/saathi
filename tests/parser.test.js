@@ -133,6 +133,55 @@ test("a medicine course length is not mistaken for the next visit", () => {
   assert.equal(P.extractNextVisit("iron for 30 days, come in 10 days", TODAY), "2026-12-05");
 });
 
+test("BP with se, वर, aani and आणि", () => {
+  const forms = ["130 se 85", "130 से 85", "130 वर 85", "130 aani 85", "130 आणि 85", "बीपी १३० वर ८५",
+    "BP 130 se 85", "सात महिने आणि बीपी 130 आणि 85"];
+  forms.forEach((form) => assert.deepEqual(P.extractBP(form), { sys: 130, dia: 85 }, form));
+  assert.deepEqual(P.extractBP("BP 50 se 90"), { sys: 50, dia: 90 }, "kept so validate() can reject it");
+});
+
+test("'10 se 15 din' and similar are not read as BP", () => {
+  ["10 se 15 din baad", "90 se 60 din", "2 आणि 3 दिवस", "12 आणि 15 तारीख"].forEach((form) => {
+    assert.equal(P.extractBP(form), null, form);
+  });
+});
+
+test("Hindi weekdays, in Devanagari and Latin letters", () => {
+  /* TODAY is Wednesday 2026-11-25 */
+  const days = [
+    ["सोमवार", "somwar", "2026-11-30"], ["मंगलवार", "mangalwar", "2026-12-01"],
+    ["बुधवार", "budhwar", "2026-12-02"], ["गुरुवार", "guruwar", "2026-11-26"],
+    ["शुक्रवार", "shukrawar", "2026-11-27"], ["शनिवार", "shaniwar", "2026-11-28"],
+    ["रविवार", "raviwar", "2026-11-29"]
+  ];
+  days.forEach(([hindi, latin, date]) => {
+    assert.equal(P.extractNextVisit(`अगली विज़िट ${hindi} को`, TODAY), date, hindi);
+    assert.equal(P.extractNextVisit(latin, TODAY), date, latin);
+  });
+});
+
+test("Marathi weekday forms, and a past weekday is ignored", () => {
+  const forms = { "सोमवारी": "2026-11-30", "मंगळवारी": "2026-12-01", "बुधवारी": "2026-12-02",
+    "गुरुवारी": "2026-11-26", "शुक्रवारी": "2026-11-27", "शनिवारी": "2026-11-28", "रविवारी": "2026-11-29" };
+  Object.entries(forms).forEach(([form, date]) => assert.equal(P.extractNextVisit(`पुढची भेट ${form}`, TODAY), date, form));
+  assert.equal(P.extractNextVisit("गेल्या सोमवारी आली होती", TODAY), null);
+  assert.equal(P.extractNextVisit("came last Monday", TODAY), null);
+});
+
+test("next week in three languages", () => {
+  ["next week", "अगले हफ्ते", "अगले हफ़्ते", "agle hafte", "पुढच्या आठवड्यात", "pudhchya athavdyat"].forEach((form) => {
+    assert.equal(P.extractNextVisit(form, TODAY), "2026-12-02", form);
+  });
+  assert.equal(P.extractNextVisit("next week Friday", TODAY), "2026-11-27", "a named day is more exact");
+  assert.equal(P.extractNextVisit("पिछले हफ्ते", TODAY), null);
+});
+
+test("skip leaves the next visit empty", () => {
+  ["skip", "Skip it", "स्किप", "छोड़ें", "छोड़ दो", "सोडा"].forEach((form) => assert.equal(P.isSkip(form), true, form));
+  ["next week", "skip BP", "", "हो"].forEach((form) => assert.equal(P.isSkip(form), false, form));
+  assert.deepEqual(P.missingFields({ category: "newborn", nextVisit: null }, true), [], "never blocks saving");
+});
+
 /* ---------- Names ---------- */
 
 test("only 'Sunita' is ambiguous between Pawar and Patil", () => {
@@ -205,6 +254,27 @@ test("category comes from the beneficiary and drives required fields", () => {
   assert.deepEqual(child.missing, []);
 });
 
+test("an existing beneficiary's stored category beats spoken words", () => {
+  const cases = {
+    "Sunita Pawar, TT vaccine diya": "pregnant",
+    "सुनीता पवार, टीका लगाया": "pregnant",
+    "Rekha Gaikwad pregnant": "newborn",
+    "Archana More, baby": "vaccination"
+  };
+  Object.entries(cases).forEach(([text, category]) => {
+    assert.equal(P.parseVisit(text, PEOPLE, TODAY).category, category, text);
+  });
+  /* still true for a person the worker added earlier */
+  const added = { id: "NEW-1", nameLatin: "Lakshmi Wagh", nameDevanagari: "Lakshmi Wagh", category: "newborn" };
+  assert.equal(P.parseVisit("Lakshmi Wagh vaccine", [...PEOPLE, added], TODAY).category, "newborn");
+});
+
+test("spoken category is used for a new person", () => {
+  assert.equal(P.parseVisit("Lakshmi Wagh, newborn", PEOPLE, TODAY).category, "newborn");
+  assert.equal(P.parseVisit("लक्ष्मी वाघ, गरोदर", PEOPLE, TODAY).category, "pregnant");
+  assert.equal(P.parseVisit("Lakshmi Wagh", PEOPLE, TODAY).category, null);
+});
+
 test("short answers: bare number and number pair", () => {
   assert.equal(P.parseBareNumber("सातवा महिना"), 7);
   assert.equal(P.parseBareNumber("do"), 2);
@@ -244,6 +314,158 @@ test("'nahi, 10 days' is a no with a correction", () => {
   assert.equal(P.matchBeneficiary(reply.rest, PEOPLE).status, "none");
 });
 
+/* ---------- Echo safeguard ---------- */
+
+const FULL_VISIT = { month: 7, bp: { sys: 120, dia: 80 }, medicines: ["iron"], nextVisit: "2026-12-09" };
+
+function readback(lang, category = "pregnant") {
+  const name = lang === "en" ? "Sunita Pawar" : "सुनीता पवार";
+  return P.buildReadback({ ...FULL_VISIT, name, category }, lang);
+}
+
+/* Every unbroken run of words inside a sentence: what a leaked echo could sound like. */
+function fragments(sentence) {
+  const words = P.tokenize(sentence);
+  const all = [];
+  for (let from = 0; from < words.length; from += 1) {
+    for (let to = from + 1; to <= words.length; to += 1) all.push(words.slice(from, to).join(" "));
+  }
+  return all;
+}
+
+/* The same two checks the app makes before a voice reply can save. */
+const wouldSave = (heard, spoken) => !P.isOwnVoice(heard, spoken) &&
+  P.classifyReply(heard).type === "yes" && P.acceptVoiceYes(heard);
+
+test("echo: the closing question is recognised as our own voice", () => {
+  assert.equal(P.isEchoOf("Correct?", readback("en")), true);
+  assert.equal(P.isEchoOf("सही है", readback("hi")), true);
+  assert.equal(P.isEchoOf("बरोबर आहे का", readback("mr")), true);
+  assert.equal(P.isEchoOf("BP 120 over 80 iron given", readback("en")), true);
+});
+
+test("echo: overlap must be MORE than 50 percent", () => {
+  assert.equal(P.isEchoOf("correct thanks", "Correct?"), false, "exactly half");
+  assert.equal(P.isEchoOf("correct correct thanks", "Correct?"), true);
+  assert.equal(P.isEchoOf("हो", readback("mr")), false);
+  assert.equal(P.isEchoOf("", readback("en")), false);
+  assert.equal(P.isEchoOf("correct", ""), false, "nothing was spoken aloud");
+});
+
+test("echo: no fragment of any read-back can save", () => {
+  ["en", "hi", "mr"].forEach((lang) => {
+    ["pregnant", "newborn", "vaccination"].forEach((category) => {
+      const spoken = readback(lang, category);
+      fragments(spoken).forEach((piece) => assert.equal(wouldSave(piece, spoken), false, `${lang}: ${piece}`));
+    });
+  });
+});
+
+test("echo: a slightly misheard closing question still cannot save", () => {
+  const misheard = { hi: ["सही हैं", "सही है जी", "सही"], mr: ["बरोबर आहेत", "बरोबर ahe", "बरोबर"], en: ["correct ji", "correct it is"] };
+  Object.entries(misheard).forEach(([lang, list]) => {
+    list.forEach((heard) => assert.equal(wouldSave(heard, readback(lang)), false, heard));
+  });
+});
+
+test("echo: our closing question written in the other script cannot save", () => {
+  ["sahi", "sahi hai", "sahi hain ji"].forEach((heard) => {
+    assert.equal(wouldSave(heard, readback("hi")), false, heard);
+  });
+  ["barobar", "barobar ahe"].forEach((heard) => assert.equal(wouldSave(heard, readback("mr")), false, heard));
+});
+
+test("echo: a short real yes in each language still saves", () => {
+  const real = { en: ["yes", "yes save", "ok"], hi: ["हाँ", "हां जी", "haan"], mr: ["हो", "होय", "ho"] };
+  Object.entries(real).forEach(([lang, list]) => {
+    list.forEach((heard) => assert.equal(wouldSave(heard, readback(lang)), true, heard));
+  });
+});
+
+test("voice yes: only 1 to 3 words with nothing else meaningful", () => {
+  ["yes", "haan ji", "हो बरोबर आहे", "सही है", "ok save it"].forEach((text) => {
+    assert.equal(P.acceptVoiceYes(text), true, text);
+  });
+  ["", "yes that is correct", "ho ho ho ho", "wo ho gaya tha", "haan 10 days", "ho BP 130",
+    "kal haan bolungi usse", "haan nahi", "ok cancel", "सही नहीं", "sunita ho"].forEach((text) => {
+    assert.equal(P.acceptVoiceYes(text), false, text);
+  });
+});
+
+test("echo: no spoken text holds a yes word except the closing question", () => {
+  const spokenKeys = ["statusIdle", "listening", "retry", "askName", "askCategory", "askMonth", "askBp",
+    "askNextVisit", "newPerson", "invalidMonth", "invalidBp", "askChange", "offerCancel", "saved",
+    "cancelled", "saveFailed", "nothingToConfirm", "tapBelow", "errNoSpeech", "errNotAllowed",
+    "errNetwork", "errAudio", "errGeneric"];
+  const yes = new Set(Data.YES_WORDS.map(P.normalize));
+  Object.entries(Data.I18N).forEach(([lang, strings]) => {
+    const { question, category, ...parts } = strings.readback;
+    const spoken = [...spokenKeys.map((key) => strings[key]), ...Object.values(parts), ...Object.values(category)];
+    spoken.forEach((text) => {
+      assert.deepEqual(P.tokenize(text).filter((word) => yes.has(word)), [], `${lang}: ${text}`);
+    });
+  });
+});
+
+test("echo: no fragment of any question can save or answer it", () => {
+  const lakshmi = { name: "Lakshmi Wagh" };
+  Object.values(Data.I18N).forEach((t) => {
+    const prompts = [P.fill(t.newPerson, lakshmi), t.offerCancel, t.askChange, t.askNextVisit, t.askBp, t.askMonth];
+    prompts.forEach((spoken) => fragments(spoken).forEach((piece) => {
+      assert.equal(wouldSave(piece, spoken), false, piece);
+    }));
+    fragments(t.askBp).forEach((piece) => assert.equal(P.extractBP(piece), null, `no example BP: ${piece}`));
+    fragments(t.askNextVisit).forEach((piece) => {
+      assert.equal(P.isOwnVoice(piece, t.askNextVisit, { field: "nextVisit" }), true, piece);
+    });
+  });
+});
+
+test("echo: real answers that repeat our words are let through", () => {
+  const { en, hi, mr } = Data.I18N;
+  const pass = (heard, spoken, open) => assert.equal(P.isOwnVoice(heard, spoken, open), false, heard);
+  pass("Sunita Patil", "Sunita Pawar or Sunita Patil?", { candidates: [PEOPLE[0], PEOPLE[1]] });
+  pass("सुनीता पवार", "सुनीता पवार की सुनीता पाटील?", { candidates: [PEOPLE[0], PEOPLE[1]] });
+  pass("next visit Monday", en.askNextVisit, { field: "nextVisit" });
+  pass("पुढची भेट सोमवारी", mr.askNextVisit, { field: "nextVisit" });
+  pass("महीना 7", hi.askMonth, { field: "month" });
+  pass("cancel", en.offerCancel);
+  pass("रद्द", mr.offerCancel);
+  pass("नाही, बीपी 130 बाय 80", readback("mr"));
+  pass("सही नहीं है", readback("hi"));
+  pass("हो", P.fill(mr.newPerson, lakshmi()));
+  pass("yes", P.fill(en.newPerson, lakshmi()));
+  function lakshmi() { return { name: "Lakshmi Wagh" }; }
+});
+
+test("echo: the full 'A or B?' question picks nobody", () => {
+  const pair = [PEOPLE[0], PEOPLE[1]];
+  const spoken = "Sunita Pawar or Sunita Patil?";
+  assert.equal(P.isOwnVoice(spoken, spoken, { candidates: pair }), true);
+});
+
+test("echo: results sooner than 1200 ms after speech are discarded", () => {
+  assert.equal(P.isTooSoon(0), true);
+  assert.equal(P.isTooSoon(1199), true);
+  assert.equal(P.isTooSoon(1200), false);
+  assert.equal(P.isTooSoon(null), false, "nothing was spoken aloud");
+});
+
+/* ---------- Example chips ---------- */
+
+test("each example sentence completes a visit for a seeded beneficiary", () => {
+  assert.deepEqual(Data.EXAMPLES.map((e) => e.lang), ["en", "hi", "mr"]);
+  const expected = { en: "B01", hi: "B03", mr: "B04" };
+  Data.EXAMPLES.forEach(({ lang, text }) => {
+    const visit = P.parseVisit(text, PEOPLE, TODAY);
+    assert.equal(visit.nameMatch.status, "match", lang);
+    assert.equal(visit.nameMatch.candidates[0].id, expected[lang]);
+    assert.deepEqual(visit.missing, [], lang);
+    assert.deepEqual(visit.invalid, [], lang);
+    assert.ok(visit.medicines.length && visit.nextVisit && visit.bp && visit.month, lang);
+  });
+});
+
 /* ---------- Read-back ---------- */
 
 test("read-back follows the template in all three languages", () => {
@@ -258,6 +480,25 @@ test("read-back follows the template in all three languages", () => {
 
 test("read-back leaves out fields that were not given", () => {
   assert.equal(P.buildReadback({ name: "Rekha Gaikwad", medicines: [] }, "en"), "Rekha Gaikwad. Correct?");
+});
+
+test("read-back says the visit category in all three languages", () => {
+  assert.equal(P.buildReadback({ name: "Sunita Pawar", category: "pregnant", month: 7, medicines: [] }, "en"),
+    "Sunita Pawar, pregnancy visit, 7 months. Correct?");
+  assert.equal(P.buildReadback({ name: "रेखा गायकवाड", category: "newborn", medicines: [] }, "hi"),
+    "रेखा गायकवाड, नवजात विज़िट. सही है?");
+  assert.equal(P.buildReadback({ name: "अर्चना मोरे", category: "vaccination", medicines: [] }, "mr"),
+    "अर्चना मोरे, लसीकरण भेट. बरोबर आहे का?");
+});
+
+/* ---------- Honest wording ---------- */
+
+test("saved message says this phone, and nothing mentions syncing", () => {
+  assert.equal(Data.I18N.en.saved, "Saved on this phone.");
+  Object.values(Data.I18N).forEach((strings) => {
+    assert.equal(strings.savedOffline, undefined);
+    assert.doesNotMatch(JSON.stringify(strings), /sync|सिंक/i);
+  });
 });
 
 /* ---------- Data sanity ---------- */
